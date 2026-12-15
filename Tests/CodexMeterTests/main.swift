@@ -366,10 +366,51 @@ let usageLogIndexer = UsageLogIndexer(configuration: indexerConfiguration)
 let initialIndexedSnapshot = try usageLogIndexer.refresh(now: integrationNow, isIndexing: false)
 check(initialIndexedSnapshot.todayTotal == 1_300, "initial file indexing")
 
+func indexFileID() throws -> UInt64 {
+  let attributes = try FileManager.default.attributesOfItem(atPath: indexURL.path)
+  guard let id = attributes[.systemFileNumber] as? NSNumber else {
+    throw CocoaError(.fileReadUnknown)
+  }
+  return id.uint64Value
+}
+
+let initialIndexFileID = try indexFileID()
+let burstHandle = try FileHandle(forWritingTo: activeSessionURL)
+try burstHandle.seekToEnd()
+for step in 1...5 {
+  let expectedTotal = Int64(1_300 + step / 2 * 2)
+  let line = step.isMultiple(of: 2)
+    ? tokenLine(total: expectedTotal, timestamp: "2026-07-01T01:03:04.000Z")
+    : Data("{}".utf8)
+  try burstHandle.write(contentsOf: completeLine(line))
+  let live = try usageLogIndexer.refresh(now: integrationNow, isIndexing: false)
+  check(live.todayTotal == expectedTotal, "burst refresh publishes current usage")
+  let currentID = try indexFileID()
+  check(currentID == initialIndexFileID, "ordinary log appends must not replace the full index on each refresh")
+}
+let burstEnd = try burstHandle.offset()
+try burstHandle.close()
+let restartedBeforeSave = UsageLogIndexer(configuration: indexerConfiguration)
+let replayed = try restartedBeforeSave.refresh(now: integrationNow, isIndexing: false)
+check(replayed.todayTotal == 1_304, "restart before the minute tick replays unsaved appends exactly once")
+let replayedIndexFileID = try indexFileID()
+check(replayedIndexFileID == initialIndexFileID, "refresh with an existing cache also defers writes")
+
+try usageLogIndexer.savePendingChanges()
+let savedIndexFileID = try indexFileID()
+check(savedIndexFileID != initialIndexFileID, "minute tick saves pending changes")
+let savedIndex = try JSONDecoder().decode(UsageIndex.self, from: Data(contentsOf: indexURL))
+check(savedIndex.sessions.values.first?.parsedBytes == burstEnd, "checkpoint includes trailing non-token lines")
+check(savedIndex.snapshot(now: integrationNow, isIndexing: false).todayTotal == 1_304, "checkpoint saves latest usage")
+_ = try usageLogIndexer.refresh(now: integrationNow, isIndexing: false)
+try usageLogIndexer.savePendingChanges()
+let idleIndexFileID = try indexFileID()
+check(idleIndexFileID == savedIndexFileID, "idle minute does not rewrite the index")
+
 let archivedSessionURL = archiveRoot.appendingPathComponent(sessionFileName)
 try FileManager.default.moveItem(at: activeSessionURL, to: archivedSessionURL)
 let movedSnapshot = try usageLogIndexer.refresh(now: integrationNow, isIndexing: false)
-check(movedSnapshot.todayTotal == 1_300, "moving to archive does not duplicate")
+check(movedSnapshot.todayTotal == 1_304, "moving to archive does not duplicate")
 
 let appendHandle = try FileHandle(forWritingTo: archivedSessionURL)
 try appendHandle.seekToEnd()
@@ -382,7 +423,9 @@ try completeLine(tokenLine(total: 200, timestamp: "2026-07-01T01:05:03.000Z")).w
 let rebuiltSnapshot = try usageLogIndexer.refresh(now: integrationNow, isIndexing: false)
 check(rebuiltSnapshot.todayTotal == 200, "truncation rebuilds session contribution")
 
+try usageLogIndexer.cancelArchiveScan()
 let reloadedIndexer = UsageLogIndexer(configuration: indexerConfiguration)
+check(reloadedIndexer.cachedSnapshot(now: integrationNow, isIndexing: false).todayTotal == 200, "stop saves pending changes")
 let reloadedSnapshot = try reloadedIndexer.refresh(now: integrationNow, isIndexing: false)
 check(reloadedSnapshot.todayTotal == 200, "reload persisted index")
 

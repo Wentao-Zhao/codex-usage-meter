@@ -180,6 +180,9 @@ final class UsageService {
       guard let self, self.isRunning else {
         return
       }
+      // Batch ordinary log updates without delaying snapshots or rescanning files.
+      // Failed writes remain dirty for the next tick.
+      try? self.indexer.savePendingChanges()
       self.publish(
         self.applyingAccountRateLimits(
           to: self.indexer.cachedSnapshot(isIndexing: false)

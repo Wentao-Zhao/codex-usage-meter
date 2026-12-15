@@ -39,6 +39,8 @@ CodexMeter 读取本机 Codex 会话日志，聚合 token 使用记录。它会�
 
 统计值依赖本机日志的完整性。如果日志被清理或日志目录变化，显示结果会相应变化。
 
+普通会话日志变化后，用量会随刷新立即更新。首次建立索引时保存一次，后续变更在每分钟的倒计时更新时合并保存，没有变化时不写盘。若退出前未完成保存，下次启动会从上次保存的位置补读日志。
+
 ### 压缩历史与补扫成本
 
 支持 `.jsonl` 和 `.jsonl.zst`。日志从普通格式变成压缩格式或移入归档目录时，按同一个会话处理；两种副本同时存在时优先普通日志，不重复统计。
@@ -58,7 +60,7 @@ CodexMeter 读取本机 Codex 会话日志，聚合 token 使用记录。它会�
 从 GitHub Releases 下载最新 DMG：
 
 ```text
-CodexMeter-1.4.0.dmg
+CodexMeter-1.4.1.dmg
 ```
 
 安装步骤：
@@ -125,7 +127,7 @@ CODEX_METER_SDK=/Library/Developer/CommandLineTools/SDKs/MacOSX15.4.sdk \
 生成文件：
 
 ```text
-dist/CodexMeter-1.4.0.dmg
+dist/CodexMeter-1.4.1.dmg
 ```
 
 ## 自动化检查

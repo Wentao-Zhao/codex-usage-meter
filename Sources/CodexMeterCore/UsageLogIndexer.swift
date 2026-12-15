@@ -76,6 +76,7 @@ public final class UsageLogIndexer {
   }
 
   public func refresh(now: Date = Date(), isIndexing: Bool) throws -> UsageSnapshot {
+    let buildingInitialIndex = index.sessions.isEmpty
     let (discovered, discoveryComplete) = discoverLogFiles()
     discoveredFiles = discovered
     let discoveredIDs = Set(discovered.keys)
@@ -113,7 +114,11 @@ public final class UsageLogIndexer {
       }
     }
 
-    try checkpoint(force: !hasPendingArchiveWork)
+    // Keep the first scan recoverable. Subsequent log events update memory
+    // immediately, even when only the parsed byte offset has advanced.
+    if buildingInitialIndex {
+      try savePendingChanges()
+    }
     return cachedSnapshot(now: now, isIndexing: isIndexing)
   }
 
@@ -163,18 +168,19 @@ public final class UsageLogIndexer {
       archiveJob = nil
       // Preserve the last valid contribution, then back off this file.
     }
-    try checkpoint(force: !hasPendingArchiveWork)
+    try savePendingChanges()
     return ArchiveSliceResult(decodedBytes: bytes, completedSession: completed, hasMoreWork: hasPendingArchiveWork)
   }
 
   public func cancelArchiveScan() throws {
     archiveJob = nil
     pendingArchives.removeAll()
-    try checkpoint(force: true)
+    try savePendingChanges()
   }
 
-  private func checkpoint(force: Bool) throws {
-    guard dirty, force || ProcessInfo.processInfo.systemUptime - lastPersist >= 5 else { return }
+  /// Called on the service's minute tick and at archive checkpoints.
+  public func savePendingChanges() throws {
+    guard dirty, !hasPendingArchiveWork || ProcessInfo.processInfo.systemUptime - lastPersist >= 5 else { return }
     try persistIndex()
     dirty = false
     lastPersist = ProcessInfo.processInfo.systemUptime
